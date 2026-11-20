@@ -1,0 +1,12 @@
+[submodule "arda"]
+	path = arda
+	url = git@github.com:aswinsreeraj/arda.git
+	branch = main
+[submodule "arda-frontend"]
+	path = arda-frontend
+	url = git@github.com:aswinsreeraj/arda-frontend.git
+	branch = main
+[submodule "arda-reliability-service"]
+	path = arda-reliability-service
+	url = git@github.com:aswinsreeraj/arda-reliability-service.git
+	branch = main
