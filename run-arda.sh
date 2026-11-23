@@ -30,7 +30,7 @@ LOG_DIR="$RUNTIME_DIR/logs"
 
 # Ports (override via environment if needed)
 MCP_PORT="${MCP_PORT:-8085}"
-REGISTRY_HTTP_PORT="${REGISTRY_HTTP_PORT:-8080}"
+REGISTRY_HTTP_PORT="${REGISTRY_HTTP_PORT:-8089}"
 REGISTRY_GRPC_PORT="${REGISTRY_GRPC_PORT:-50051}"
 RELIABILITY_GRPC_PORT="${RELIABILITY_GRPC_PORT:-50053}"
 GATEWAY_PORT="${GATEWAY_PORT:-8000}"
@@ -156,6 +156,10 @@ start_infra() {
   wait_for_container_healthy "arda-temporal-ui" 60
   wait_for_container_healthy "arda-reliability-postgres" 60
   wait_for_container_healthy "arda-reliability-redpanda" 90
+  wait_for_container_healthy "arda-prometheus" 60
+  wait_for_container_healthy "arda-loki" 60
+  wait_for_container_healthy "arda-tempo" 60
+  wait_for_container_healthy "arda-grafana" 60
 }
 
 stop_infra() {
@@ -233,7 +237,7 @@ start_service() {
   info "Starting $name..."
   (
     cd "$workdir"
-    nohup bash -c "$cmd" >>"$log_file" 2>&1 &
+    setsid bash -c "$cmd" >>"$log_file" 2>&1 &
     echo $! > "$pid_file"
   )
 
@@ -290,13 +294,15 @@ start_all() {
   build_go_binaries "$force_build"
   ensure_frontend_deps
 
+  export OTEL_EXPORTER_OTLP_ENDPOINT="${OTEL_EXPORTER_OTLP_ENDPOINT:-http://127.0.0.1:4318}"
+
   # 1. MCP Server
   start_service "mcp-server" "$MCP_PORT" "$ARDA_DIR" \
     "MCP_PORT=$MCP_PORT exec ./bin/mcp-server"
 
-  # 2. Agent Registry (HTTP 8080 + gRPC 50051)
+  # 2. Agent Registry (HTTP 8089 + gRPC 50051)
   start_service "registry" "$REGISTRY_GRPC_PORT" "$ARDA_DIR" \
-    "GRPC_PORT=$REGISTRY_GRPC_PORT exec ./bin/registry"
+    "PORT=$REGISTRY_HTTP_PORT GRPC_PORT=$REGISTRY_GRPC_PORT exec ./bin/registry"
 
   # 3. Reliability Service (gRPC 50053 + Redpanda Feedback Consumer)
   start_service "reliability" "$RELIABILITY_GRPC_PORT" "$REL_DIR" \
@@ -328,6 +334,10 @@ start_all() {
   printf "  %-24s %s\n" "MCP Server:"           "http://127.0.0.1:$MCP_PORT"
   printf "  %-24s %s\n" "Temporal UI:"          "http://127.0.0.1:8233"
   printf "  %-24s %s\n" "Vault UI:"             "http://127.0.0.1:8200"
+  printf "  %-24s %s\n" "Grafana UI:"           "http://127.0.0.1:3001 (admin/admin)"
+  printf "  %-24s %s\n" "Prometheus:"           "http://127.0.0.1:9090"
+  printf "  %-24s %s\n" "Loki API:"             "http://127.0.0.1:3100"
+  printf "  %-24s %s\n" "Tempo UI/API:"         "http://127.0.0.1:3200"
   printf "  %-24s %s\n" "Logs Directory:"       "$LOG_DIR"
   echo "----------------------------------------------------------------------"
   printf "${C_DIM}Tip: ./run-arda.sh status | ./run-arda.sh logs [service] | ./run-arda.sh stop${C_RESET}\n"
