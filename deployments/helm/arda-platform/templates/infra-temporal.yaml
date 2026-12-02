@@ -1,0 +1,274 @@
+{{- if .Values.temporal.enabled }}
+{{- $fullName := include "arda.fullname" . -}}
+{{- $secretName := include "arda.secretName" . -}}
+{{- $p := .Values.temporal.persistence -}}
+{{- $caMap := $p.tls.caBundleConfigMap -}}
+{{- $caKey := default "global-bundle.pem" $p.tls.caBundleKey -}}
+{{- $caPath := printf "/etc/temporal/certs/%s" $caKey -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $fullName }}-temporal-dynamicconfig
+  labels:
+    {{- include "arda.labels" . | nindent 4 }}
+    app.kubernetes.io/component: temporal
+data:
+  docker.yaml: |
+    {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullName }}-temporal
+  labels:
+    {{- include "arda.labels" . | nindent 4 }}
+    app.kubernetes.io/component: temporal
+spec:
+  type: ClusterIP
+  ports:
+    - name: grpc
+      port: {{ .Values.temporal.port }}
+      targetPort: grpc
+  selector:
+    {{- include "arda.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: temporal
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullName }}-temporal
+  labels:
+    {{- include "arda.labels" . | nindent 4 }}
+    app.kubernetes.io/component: temporal
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "arda.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: temporal
+  template:
+    metadata:
+      labels:
+        {{- include "arda.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: temporal
+    spec:
+      serviceAccountName: {{ include "arda.serviceAccountName" . }}
+      {{- with .Values.temporal.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.temporal.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      initContainers:
+        - name: wait-postgres
+          image: {{ .Values.database.clientImage | quote }}
+          env:
+            - name: PGHOST
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: TEMPORAL_POSTGRES_HOST
+            - name: PGPORT
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: TEMPORAL_POSTGRES_PORT
+            - name: PGUSER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: TEMPORAL_POSTGRES_USER
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: TEMPORAL_POSTGRES_PASSWORD
+            - name: PGDATABASE
+              value: {{ $p.database | quote }}
+            {{- if $p.tls.enabled }}
+            - name: PGSSLMODE
+              value: {{ ternary "verify-full" "require" $p.tls.hostVerification | quote }}
+            {{- if $caMap }}
+            - name: PGSSLROOTCERT
+              value: {{ $caPath | quote }}
+            {{- end }}
+            {{- else }}
+            - name: PGSSLMODE
+              value: "disable"
+            {{- end }}
+          {{- if $caMap }}
+          volumeMounts:
+            - name: db-ca
+              mountPath: /etc/temporal/certs
+              readOnly: true
+          {{- end }}
+          command:
+            - sh
+            - -c
+            - until psql -c "SELECT 1" >/dev/null 2>&1; do echo "waiting for temporal postgres ($PGHOST:$PGPORT/$PGDATABASE)..."; sleep 3; done
+        - name: setup-temporal-schema
+          image: {{ .Values.temporal.adminToolsImage | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - name: SQL_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: TEMPORAL_POSTGRES_HOST
+            - name: SQL_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: TEMPORAL_POSTGRES_PORT
+            - name: SQL_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: TEMPORAL_POSTGRES_USER
+            - name: SQL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: TEMPORAL_POSTGRES_PASSWORD
+            - name: TEMPORAL_DB
+              value: {{ $p.database | quote }}
+            - name: TEMPORAL_VIS_DB
+              value: {{ $p.visibilityDatabase | quote }}
+            - name: AUTO_CREATE_DBS
+              value: {{ $p.autoCreateDatabases | quote }}
+            {{- if $p.tls.enabled }}
+            - name: SQL_TLS
+              value: "true"
+            {{- if not $p.tls.hostVerification }}
+            - name: SQL_TLS_DISABLE_HOST_VERIFICATION
+              value: "true"
+            {{- end }}
+            {{- if $caMap }}
+            - name: SQL_TLS_CA_FILE
+              value: {{ $caPath | quote }}
+            {{- end }}
+            {{- if $p.tls.serverName }}
+            - name: SQL_TLS_SERVER_NAME
+              value: {{ $p.tls.serverName | quote }}
+            {{- end }}
+            {{- end }}
+          {{- if $caMap }}
+          volumeMounts:
+            - name: db-ca
+              mountPath: /etc/temporal/certs
+              readOnly: true
+          {{- end }}
+          command:
+            - sh
+            - -c
+            - |
+              set -eu
+              export SQL_PLUGIN=postgres12
+              if [ "$AUTO_CREATE_DBS" = "true" ]; then
+                temporal-sql-tool --database "$TEMPORAL_DB" create || true
+                temporal-sql-tool --database "$TEMPORAL_VIS_DB" create || true
+              fi
+              if ! temporal-sql-tool --database "$TEMPORAL_DB" update-schema -d /etc/temporal/schema/postgresql/v12/temporal/versioned >/dev/null 2>&1; then
+                temporal-sql-tool --database "$TEMPORAL_DB" setup-schema -v 0.0
+                temporal-sql-tool --database "$TEMPORAL_DB" update-schema -d /etc/temporal/schema/postgresql/v12/temporal/versioned
+              fi
+              if ! temporal-sql-tool --database "$TEMPORAL_VIS_DB" update-schema -d /etc/temporal/schema/postgresql/v12/visibility/versioned >/dev/null 2>&1; then
+                temporal-sql-tool --database "$TEMPORAL_VIS_DB" setup-schema -v 0.0
+                temporal-sql-tool --database "$TEMPORAL_VIS_DB" update-schema -d /etc/temporal/schema/postgresql/v12/visibility/versioned
+              fi
+      containers:
+        - name: temporal
+          image: {{ .Values.temporal.image | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: grpc
+              containerPort: 7233
+          env:
+            - name: DB
+              value: postgres12
+            - name: POSTGRES_SEEDS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: TEMPORAL_POSTGRES_HOST
+            - name: DB_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: TEMPORAL_POSTGRES_PORT
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: TEMPORAL_POSTGRES_USER
+            - name: POSTGRES_PWD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: TEMPORAL_POSTGRES_PASSWORD
+            - name: DBNAME
+              value: {{ $p.database | quote }}
+            - name: VISIBILITY_DBNAME
+              value: {{ $p.visibilityDatabase | quote }}
+            - name: SQL_MAX_CONNS
+              value: {{ $p.maxConns | quote }}
+            - name: SQL_MAX_IDLE_CONNS
+              value: {{ $p.maxIdleConns | quote }}
+            - name: SQL_MAX_CONN_TIME
+              value: {{ $p.maxConnTime | quote }}
+            - name: SQL_VIS_MAX_CONNS
+              value: {{ $p.visMaxConns | quote }}
+            - name: SQL_VIS_MAX_IDLE_CONNS
+              value: {{ $p.visMaxIdleConns | quote }}
+            - name: SQL_VIS_MAX_CONN_TIME
+              value: {{ $p.visMaxConnTime | quote }}
+            - name: SQL_TLS_ENABLED
+              value: {{ $p.tls.enabled | quote }}
+            - name: SQL_HOST_VERIFICATION
+              value: {{ $p.tls.hostVerification | quote }}
+            {{- if $caMap }}
+            - name: SQL_CA
+              value: {{ $caPath | quote }}
+            {{- end }}
+            {{- if $p.tls.serverName }}
+            - name: SQL_HOST_NAME
+              value: {{ $p.tls.serverName | quote }}
+            {{- end }}
+            - name: DEFAULT_NAMESPACE
+              value: {{ .Values.config.temporalNamespace | quote }}
+          volumeMounts:
+            - name: dynamicconfig
+              mountPath: /etc/temporal/config/dynamicconfig
+              readOnly: true
+            {{- if $caMap }}
+            - name: db-ca
+              mountPath: /etc/temporal/certs
+              readOnly: true
+            {{- end }}
+          startupProbe:
+            tcpSocket:
+              port: grpc
+            failureThreshold: 30
+            periodSeconds: 5
+          readinessProbe:
+            tcpSocket:
+              port: grpc
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: grpc
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.temporal.resources | nindent 12 }}
+      volumes:
+        - name: dynamicconfig
+          configMap:
+            name: {{ $fullName }}-temporal-dynamicconfig
+        {{- if $caMap }}
+        - name: db-ca
+          configMap:
+            name: {{ $caMap }}
+        {{- end }}
+{{- end }}

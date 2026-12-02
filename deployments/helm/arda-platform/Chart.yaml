@@ -1,0 +1,15 @@
+apiVersion: v2
+name: arda-platform
+description: Shared Helm chart for the ARDA (Auditable, Reliable, Durable Agents) platform across local k3d and multi-cloud K3s
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+keywords:
+  - arda
+  - temporal
+  - pgvector
+  - redpanda
+  - vault
+  - ai-agents
+maintainers:
+  - name: ARDA Platform Team

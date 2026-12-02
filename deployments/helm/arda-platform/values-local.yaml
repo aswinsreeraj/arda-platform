@@ -1,0 +1,113 @@
+# Local k3d development values (Neon remote PostgreSQL + lean local Kubernetes footprint)
+# Supply database and app secrets out-of-band via `kubectl create secret generic arda-secrets`
+# or pass an ignored local override file (`-f values-secrets.local.yaml` with `secrets.create=true`).
+
+environment: local-k3d
+
+image:
+  registry: ""
+  pullPolicy: IfNotPresent
+  tag: "dev"
+
+secrets:
+  create: false
+  existingSecret: arda-secrets
+
+config:
+  appUrl: "http://localhost:5174"
+  devMockLlm: "true"
+
+gateway:
+  image:
+    repository: arda/gateway
+
+registry:
+  image:
+    repository: arda/registry
+
+execution:
+  image:
+    repository: arda/execution
+
+review:
+  image:
+    repository: arda/review
+
+worker:
+  image:
+    repository: arda/worker
+
+reliabilityService:
+  image:
+    repository: arda/reliability-service
+  resources:
+    requests:
+      cpu: 100m
+      memory: 384Mi
+    limits:
+      cpu: 1000m
+      memory: 1024Mi
+
+migrations:
+  enabled: true
+  ardaImage:
+    repository: arda/migrate
+
+adminBootstrap:
+  enabled: true
+  image:
+    repository: arda/admin
+
+reliabilitySeed:
+  enabled: true
+
+redpanda:
+  enabled: true
+  memory: 384M
+  storage:
+    size: 2Gi
+  resources:
+    requests:
+      cpu: 100m
+      memory: 384Mi
+    limits:
+      cpu: 1000m
+      memory: 768Mi
+
+vault:
+  enabled: true
+  devMode: true
+
+temporal:
+  enabled: true
+  persistence:
+    autoCreateDatabases: false
+    tls:
+      enabled: true
+      hostVerification: true
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 1000m
+      memory: 640Mi
+
+temporalUi:
+  enabled: true
+
+observability:
+  enabled: false
+
+ingress:
+  enabled: true
+  className: traefik
+  gatewayHost: api.arda.localhost
+  exposeTemporalUi: true
+  temporalUiHost: temporal.arda.localhost
+  exposeGrafana: false
+  tls:
+    enabled: false
+
+networkPolicy:
+  enabled: false

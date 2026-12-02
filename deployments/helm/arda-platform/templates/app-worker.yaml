@@ -1,0 +1,125 @@
+{{- if .Values.worker.enabled }}
+{{- $fullName := include "arda.fullname" . -}}
+{{- $secretName := include "arda.secretName" . -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullName }}-worker
+  labels:
+    {{- include "arda.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+spec:
+  type: ClusterIP
+  ports:
+    - name: metrics
+      port: {{ .Values.worker.metricsPort }}
+      targetPort: metrics
+  selector:
+    {{- include "arda.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullName }}-worker
+  labels:
+    {{- include "arda.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+spec:
+  replicas: {{ .Values.worker.replicas }}
+  selector:
+    matchLabels:
+      {{- include "arda.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: worker
+  template:
+    metadata:
+      labels:
+        {{- include "arda.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: worker
+    spec:
+      serviceAccountName: {{ include "arda.serviceAccountName" . }}
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+      {{- with .Values.worker.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.worker.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      terminationGracePeriodSeconds: 30
+      initContainers:
+        - name: wait-dependencies
+          image: {{ .Values.database.clientImage | quote }}
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: DATABASE_URL
+          command:
+            - sh
+            - -c
+            - |
+              until psql "$DATABASE_URL" -c "SELECT 1 FROM tenants LIMIT 1" >/dev/null 2>&1; do echo "waiting for arda schema..."; sleep 2; done
+              until nc -z -w 2 {{ $fullName }}-registry {{ .Values.registry.grpcPort }}; do echo "waiting for registry..."; sleep 2; done
+              until nc -z -w 2 {{ $fullName }}-review {{ .Values.review.grpcPort }}; do echo "waiting for review..."; sleep 2; done
+              {{- if .Values.temporal.enabled }}
+              until nc -z -w 2 {{ $fullName }}-temporal {{ .Values.temporal.port }}; do echo "waiting for temporal..."; sleep 2; done
+              {{- end }}
+              {{- if .Values.vault.enabled }}
+              until nc -z -w 2 {{ $fullName }}-vault {{ .Values.vault.port }}; do echo "waiting for vault..."; sleep 2; done
+              {{- end }}
+      containers:
+        - name: worker
+          image: {{ include "arda.image" (dict "root" . "image" .Values.worker.image) | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: metrics
+              containerPort: {{ .Values.worker.metricsPort }}
+          envFrom:
+            - configMapRef:
+                name: {{ $fullName }}-config
+          env:
+            - name: METRICS_HOST
+              value: "0.0.0.0"
+            - name: METRICS_PORT
+              value: {{ .Values.worker.metricsPort | quote }}
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: DATABASE_URL
+            - name: VAULT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: VAULT_TOKEN
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: metrics
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.worker.resources | nindent 12 }}
+{{- end }}

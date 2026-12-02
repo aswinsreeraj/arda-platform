@@ -1,0 +1,120 @@
+{{- if .Values.registry.enabled }}
+{{- $fullName := include "arda.fullname" . -}}
+{{- $secretName := include "arda.secretName" . -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullName }}-registry
+  labels:
+    {{- include "arda.labels" . | nindent 4 }}
+    app.kubernetes.io/component: registry
+spec:
+  type: ClusterIP
+  ports:
+    - name: grpc
+      port: {{ .Values.registry.grpcPort }}
+      targetPort: grpc
+    - name: http
+      port: {{ .Values.registry.httpPort }}
+      targetPort: http
+  selector:
+    {{- include "arda.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: registry
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullName }}-registry
+  labels:
+    {{- include "arda.labels" . | nindent 4 }}
+    app.kubernetes.io/component: registry
+spec:
+  replicas: {{ .Values.registry.replicas }}
+  selector:
+    matchLabels:
+      {{- include "arda.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: registry
+  template:
+    metadata:
+      labels:
+        {{- include "arda.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: registry
+    spec:
+      serviceAccountName: {{ include "arda.serviceAccountName" . }}
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+      {{- with .Values.registry.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.registry.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      terminationGracePeriodSeconds: 15
+      initContainers:
+        - name: wait-db-migrations
+          image: {{ .Values.database.clientImage | quote }}
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: DATABASE_URL
+          command:
+            - sh
+            - -c
+            - until psql "$DATABASE_URL" -c "SELECT 1 FROM agents LIMIT 1" >/dev/null 2>&1; do echo "waiting for arda schema..."; sleep 2; done
+      containers:
+        - name: registry
+          image: {{ include "arda.image" (dict "root" . "image" .Values.registry.image) | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: grpc
+              containerPort: {{ .Values.registry.grpcPort }}
+            - name: http
+              containerPort: {{ .Values.registry.httpPort }}
+          envFrom:
+            - configMapRef:
+                name: {{ $fullName }}-config
+          env:
+            - name: PORT
+              value: {{ .Values.registry.httpPort | quote }}
+            - name: GRPC_PORT
+              value: {{ .Values.registry.grpcPort | quote }}
+            - name: GRPC_HOST
+              value: "0.0.0.0"
+            - name: HOST
+              value: "0.0.0.0"
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: DATABASE_URL
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 5
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.registry.resources | nindent 12 }}
+{{- end }}

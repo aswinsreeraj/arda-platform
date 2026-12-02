@@ -1,0 +1,136 @@
+{{- if .Values.reliabilityService.enabled }}
+{{- $fullName := include "arda.fullname" . -}}
+{{- $secretName := include "arda.secretName" . -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullName }}-reliability
+  labels:
+    {{- include "arda.labels" . | nindent 4 }}
+    app.kubernetes.io/component: reliability-service
+spec:
+  type: ClusterIP
+  ports:
+    - name: grpc
+      port: {{ .Values.reliabilityService.grpcPort }}
+      targetPort: grpc
+    - name: metrics
+      port: {{ .Values.reliabilityService.metricsPort }}
+      targetPort: metrics
+  selector:
+    {{- include "arda.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: reliability-service
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullName }}-reliability
+  labels:
+    {{- include "arda.labels" . | nindent 4 }}
+    app.kubernetes.io/component: reliability-service
+spec:
+  replicas: {{ .Values.reliabilityService.replicas }}
+  selector:
+    matchLabels:
+      {{- include "arda.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: reliability-service
+  template:
+    metadata:
+      labels:
+        {{- include "arda.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: reliability-service
+    spec:
+      serviceAccountName: {{ include "arda.serviceAccountName" . }}
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+      {{- with .Values.reliabilityService.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.reliabilityService.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      terminationGracePeriodSeconds: 15
+      initContainers:
+        - name: wait-reliability-migrations
+          image: {{ .Values.database.clientImage | quote }}
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: RELIABILITY_DATABASE_URL
+          command:
+            - sh
+            - -c
+            - until psql "$DATABASE_URL" -c "SELECT 1 FROM reference_examples LIMIT 1" >/dev/null 2>&1; do echo "waiting for reliability schema..."; sleep 2; done
+      containers:
+        - name: reliability-service
+          image: {{ include "arda.image" (dict "root" . "image" .Values.reliabilityService.image) | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: grpc
+              containerPort: {{ .Values.reliabilityService.grpcPort }}
+            - name: metrics
+              containerPort: {{ .Values.reliabilityService.metricsPort }}
+          envFrom:
+            - configMapRef:
+                name: {{ $fullName }}-config
+          env:
+            - name: GRPC_HOST
+              value: "0.0.0.0"
+            - name: GRPC_PORT
+              value: {{ .Values.reliabilityService.grpcPort | quote }}
+            - name: METRICS_PORT
+              value: {{ .Values.reliabilityService.metricsPort | quote }}
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: RELIABILITY_DATABASE_URL
+            - name: DATABASE_DIRECT_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: RELIABILITY_DATABASE_DIRECT_URL
+            - name: REDPANDA_PRODUCER_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: REDPANDA_PRODUCER_SECRET
+            - name: REDPANDA_PRODUCER_SECRETS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: REDPANDA_PRODUCER_SECRETS
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            failureThreshold: 24
+            periodSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: metrics
+            periodSeconds: 5
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.reliabilityService.resources | nindent 12 }}
+{{- end }}

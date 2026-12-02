@@ -1,0 +1,384 @@
+# Default base values for arda-platform.
+# Override per environment using values-local.yaml (k3d) or values-k3s.yaml (multi-cloud K3s).
+
+nameOverride: ""
+fullnameOverride: "arda"
+
+environment: production
+
+image:
+  registry: ghcr.io/aswinsreeraj
+  pullPolicy: IfNotPresent
+  tag: "0.1.0"
+  pullSecrets: []
+
+serviceAccount:
+  create: true
+  name: ""
+
+secrets:
+  # Set create=false in production/k3d when supplying existingSecret externally via kubectl/Vault/SealedSecrets.
+  create: false
+  existingSecret: arda-platform-secrets
+  databaseUrl: ""
+  databaseDirectUrl: ""
+  reliabilityDatabaseUrl: ""
+  reliabilityDatabaseDirectUrl: ""
+  temporalPostgresHost: ""
+  temporalPostgresPort: "5432"
+  temporalPostgresUser: ""
+  temporalPostgresPassword: ""
+  jwtSecret: ""
+  redpandaProducerSecret: ""
+  vaultToken: ""
+  adminEmail: "superadmin@arda.security"
+  adminPassword: ""
+  adminTenant: "ARDA Platform"
+  mailtrapUser: ""
+  mailtrapPass: ""
+
+# External PostgreSQL (Neon) pool & client configuration
+database:
+  clientImage: postgres:16.11-alpine
+  maxOpenConns: "5"
+  maxIdleConns: "2"
+  connMaxLifetime: "5m"
+  connMaxIdleTime: "2m"
+  connectRetries: "4"
+
+reliabilityDatabase:
+  poolSize: "5"
+  maxOverflow: "2"
+  poolTimeout: "30"
+  poolRecycleSeconds: "300"
+  sslMode: "require"
+
+config:
+  jwtIssuer: arda-auth
+  jwtAudience: arda-api
+  rateLimitRps: "20"
+  rateLimitBurst: "40"
+  temporalNamespace: default
+  temporalTaskQueue: arda-v1-task-queue
+  vaultMount: secret
+  vaultTimeout: "5s"
+  appUrl: "http://localhost:5174"
+  mailtrapHost: "sandbox.smtp.mailtrap.io"
+  mailtrapPort: "2525"
+  mailtrapFrom: "no-reply@arda.security"
+  embeddingModelName: "BAAI/bge-small-en-v1.5"
+  embeddingDimension: "384"
+  embeddingDevice: "cpu"
+  embeddingBatchSize: "32"
+  retrievalTopK: "5"
+  hnswEfSearch: "64"
+  devMockLlm: "false"
+
+# Application Microservices (Stateless)
+gateway:
+  enabled: true
+  replicas: 1
+  image:
+    repository: arda-gateway
+    tag: ""
+  port: 8000
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+  nodeSelector: {}
+  tolerations: []
+
+registry:
+  enabled: true
+  replicas: 1
+  image:
+    repository: arda-registry
+    tag: ""
+  grpcPort: 50051
+  httpPort: 8089
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+  nodeSelector: {}
+  tolerations: []
+
+execution:
+  enabled: true
+  replicas: 1
+  image:
+    repository: arda-execution
+    tag: ""
+  port: 8081
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+  nodeSelector: {}
+  tolerations: []
+
+review:
+  enabled: true
+  replicas: 1
+  image:
+    repository: arda-review
+    tag: ""
+  grpcPort: 50052
+  httpPort: 8082
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 250m
+      memory: 192Mi
+  nodeSelector: {}
+  tolerations: []
+
+worker:
+  enabled: true
+  replicas: 1
+  image:
+    repository: arda-worker
+    tag: ""
+  metricsPort: 9091
+  resources:
+    requests:
+      cpu: 50m
+      memory: 96Mi
+    limits:
+      cpu: 500m
+      memory: 384Mi
+  nodeSelector: {}
+  tolerations: []
+
+reliabilityService:
+  enabled: true
+  replicas: 1
+  image:
+    repository: arda-reliability-service
+    tag: ""
+  grpcPort: 50053
+  metricsPort: 8081
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      cpu: 1000m
+      memory: 1536Mi
+  nodeSelector: {}
+  tolerations: []
+
+# Lifecycle & Bootstrap Jobs
+migrations:
+  enabled: true
+  ardaImage:
+    repository: arda-migrate
+    tag: ""
+  ttlSecondsAfterFinished: 600
+  nodeSelector: {}
+  tolerations: []
+
+adminBootstrap:
+  enabled: false
+  image:
+    repository: arda-admin
+    tag: ""
+  ttlSecondsAfterFinished: 600
+  nodeSelector: {}
+  tolerations: []
+
+reliabilitySeed:
+  enabled: false
+  ttlSecondsAfterFinished: 600
+  nodeSelector: {}
+  tolerations: []
+
+# In-cluster stateful infrastructure (PostgreSQL/pgvector removed in favor of external Neon + RDS)
+redpanda:
+  enabled: true
+  image: docker.redpanda.com/redpandadata/redpanda:v26.2.7
+  kafkaPort: 9092
+  pandaproxyPort: 8082
+  memory: 512M
+  externalBrokers: ""
+  storage:
+    size: 5Gi
+    storageClassName: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      cpu: 1000m
+      memory: 1024Mi
+  nodeSelector: {}
+  tolerations: []
+
+vault:
+  enabled: true
+  image: hashicorp/vault:2.0.4
+  port: 8200
+  devMode: false
+  externalAddress: ""
+  storage:
+    size: 2Gi
+    storageClassName: ""
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 250m
+      memory: 256Mi
+  nodeSelector: {}
+  tolerations: []
+
+temporal:
+  enabled: true
+  image: temporalio/server:1.32.2
+  adminToolsImage: temporalio/admin-tools:1.32.2
+  port: 7233
+  externalAddress: ""
+  # Separate external PostgreSQL for Temporal (AWS RDS db.t4g.micro in cloud; Neon direct or local in k3d)
+  persistence:
+    host: ""
+    port: 5432
+    database: "temporal"
+    visibilityDatabase: "temporal_visibility"
+    maxConns: "10"
+    maxIdleConns: "4"
+    maxConnTime: "10m"
+    visMaxConns: "5"
+    visMaxIdleConns: "2"
+    visMaxConnTime: "10m"
+    autoCreateDatabases: false
+    tls:
+      enabled: true
+      hostVerification: true
+      serverName: ""
+      caBundleConfigMap: ""
+      caBundleKey: "global-bundle.pem"
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 1000m
+      memory: 768Mi
+  nodeSelector: {}
+  tolerations: []
+
+temporalUi:
+  enabled: true
+  image: temporalio/ui:2.58.1
+  port: 8080
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
+    limits:
+      cpu: 250m
+      memory: 192Mi
+  nodeSelector: {}
+  tolerations: []
+
+# Observability Stack (Togglable)
+observability:
+  enabled: false
+  externalOtlpEndpoint: ""
+  prometheus:
+    enabled: true
+    image: prom/prometheus:v3.13.5
+    retention: 7d
+    storageSize: 5Gi
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+    nodeSelector: {}
+    tolerations: []
+  loki:
+    enabled: true
+    image: grafana/loki:3.7.10
+    storageSize: 5Gi
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+    nodeSelector: {}
+    tolerations: []
+  tempo:
+    enabled: true
+    image: grafana/tempo:3.1.0
+    storageSize: 5Gi
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+    nodeSelector: {}
+    tolerations: []
+  grafana:
+    enabled: true
+    image: grafana/grafana:13.3.2
+    adminUser: admin
+    adminPassword: ""
+    storageSize: 2Gi
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 384Mi
+    nodeSelector: {}
+    tolerations: []
+  alloy:
+    enabled: true
+    image: grafana/alloy:v1.22.0
+    resources:
+      requests:
+        cpu: 25m
+        memory: 64Mi
+      limits:
+        cpu: 200m
+        memory: 192Mi
+    tolerations:
+      - operator: Exists
+
+# Ingress & Network Security
+ingress:
+  enabled: true
+  className: traefik
+  annotations: {}
+  gatewayHost: api.arda.localhost
+  exposeTemporalUi: false
+  temporalUiHost: temporal.arda.localhost
+  exposeGrafana: false
+  grafanaHost: grafana.arda.localhost
+  tls:
+    enabled: false
+    secretName: arda-gateway-tls
+
+networkPolicy:
+  enabled: false

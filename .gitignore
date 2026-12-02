@@ -1,10 +1,13 @@
 # Runtime directories and logs
 .arda-runtime/
+deployments/archive/
 *.log
 
 # Environment files
 .env
 .env.local
+values*.local.yaml
+secrets*.local.yaml
 
 # OS / Editor artifacts
 .DS_Store
@@ -13,3 +16,4 @@ Thumbs.db
 .vscode/
 
 push-all.sh
+PHASE0_PHASE1_REPORT.md

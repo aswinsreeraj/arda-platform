@@ -1,0 +1,361 @@
+{{- $fullName := include "arda.fullname" . -}}
+{{- $secretName := include "arda.secretName" . -}}
+{{- if .Values.migrations.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $fullName }}-db-migrate-r{{ .Release.Revision }}
+  labels:
+    {{- include "arda.labels" . | nindent 4 }}
+    app.kubernetes.io/component: db-migrate
+spec:
+  backoffLimit: 5
+  ttlSecondsAfterFinished: {{ .Values.migrations.ttlSecondsAfterFinished }}
+  template:
+    metadata:
+      labels:
+        {{- include "arda.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: db-migrate
+    spec:
+      serviceAccountName: {{ include "arda.serviceAccountName" . }}
+      restartPolicy: OnFailure
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+      {{- with .Values.migrations.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.migrations.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      initContainers:
+        - name: wait-postgres
+          image: {{ .Values.database.clientImage | quote }}
+          env:
+            - name: DATABASE_DIRECT_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: DATABASE_DIRECT_URL
+          command:
+            - sh
+            - -c
+            - until psql "$DATABASE_DIRECT_URL" -c "SELECT 1" >/dev/null 2>&1; do echo "waiting for core postgres..."; sleep 2; done
+      containers:
+        - name: migrate
+          image: {{ include "arda.image" (dict "root" . "image" .Values.migrations.ardaImage) | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: DATABASE_DIRECT_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: DATABASE_DIRECT_URL
+          command:
+            - sh
+            - -c
+            - /usr/local/bin/migrate -path=/migrations -database="$DATABASE_DIRECT_URL" up
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $fullName }}-reliability-migrate-r{{ .Release.Revision }}
+  labels:
+    {{- include "arda.labels" . | nindent 4 }}
+    app.kubernetes.io/component: reliability-migrate
+spec:
+  backoffLimit: 5
+  ttlSecondsAfterFinished: {{ .Values.migrations.ttlSecondsAfterFinished }}
+  template:
+    metadata:
+      labels:
+        {{- include "arda.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: reliability-migrate
+    spec:
+      serviceAccountName: {{ include "arda.serviceAccountName" . }}
+      restartPolicy: OnFailure
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+      {{- with .Values.migrations.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.migrations.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      initContainers:
+        - name: wait-reliability-postgres
+          image: {{ .Values.database.clientImage | quote }}
+          env:
+            - name: DATABASE_DIRECT_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: RELIABILITY_DATABASE_DIRECT_URL
+          command:
+            - sh
+            - -c
+            - until psql "$DATABASE_DIRECT_URL" -c "SELECT 1" >/dev/null 2>&1; do echo "waiting for reliability postgres..."; sleep 2; done
+      containers:
+        - name: alembic
+          image: {{ include "arda.image" (dict "root" . "image" .Values.reliabilityService.image) | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          envFrom:
+            - configMapRef:
+                name: {{ $fullName }}-config
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: RELIABILITY_DATABASE_URL
+            - name: DATABASE_DIRECT_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: RELIABILITY_DATABASE_DIRECT_URL
+          command:
+            - /app/.venv/bin/alembic
+            - upgrade
+            - head
+{{- end }}
+{{- if .Values.temporal.enabled }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $fullName }}-temporal-ns-r{{ .Release.Revision }}
+  labels:
+    {{- include "arda.labels" . | nindent 4 }}
+    app.kubernetes.io/component: temporal-namespace-init
+spec:
+  backoffLimit: 10
+  ttlSecondsAfterFinished: {{ .Values.migrations.ttlSecondsAfterFinished }}
+  template:
+    metadata:
+      labels:
+        {{- include "arda.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: temporal-namespace-init
+    spec:
+      serviceAccountName: {{ include "arda.serviceAccountName" . }}
+      restartPolicy: OnFailure
+      {{- with .Values.temporal.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.temporal.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: register-namespace
+          image: {{ .Values.temporal.adminToolsImage | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - name: TEMPORAL_ADDRESS
+              value: {{ include "arda.temporalAddr" . | quote }}
+            - name: TEMPORAL_NAMESPACE
+              value: {{ .Values.config.temporalNamespace | quote }}
+          command:
+            - sh
+            - -c
+            - |
+              until temporal operator cluster health --address "$TEMPORAL_ADDRESS" >/dev/null 2>&1; do
+                echo "waiting for temporal at $TEMPORAL_ADDRESS..."
+                sleep 3
+              done
+              temporal operator namespace describe --address "$TEMPORAL_ADDRESS" "$TEMPORAL_NAMESPACE" >/dev/null 2>&1 || \
+                temporal operator namespace create --address "$TEMPORAL_ADDRESS" --retention 72h "$TEMPORAL_NAMESPACE"
+              temporal operator search-attribute list --address "$TEMPORAL_ADDRESS" --namespace "$TEMPORAL_NAMESPACE" | grep -q CustomKeywordField || \
+                temporal operator search-attribute create --address "$TEMPORAL_ADDRESS" --namespace "$TEMPORAL_NAMESPACE" --name CustomKeywordField --type Keyword
+{{- end }}
+{{- if .Values.adminBootstrap.enabled }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $fullName }}-admin-bootstrap-r{{ .Release.Revision }}
+  labels:
+    {{- include "arda.labels" . | nindent 4 }}
+    app.kubernetes.io/component: admin-bootstrap
+spec:
+  backoffLimit: 5
+  ttlSecondsAfterFinished: {{ .Values.adminBootstrap.ttlSecondsAfterFinished }}
+  template:
+    metadata:
+      labels:
+        {{- include "arda.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: admin-bootstrap
+    spec:
+      serviceAccountName: {{ include "arda.serviceAccountName" . }}
+      restartPolicy: OnFailure
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+      {{- with .Values.adminBootstrap.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.adminBootstrap.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      initContainers:
+        - name: wait-schema
+          image: {{ .Values.database.clientImage | quote }}
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: DATABASE_URL
+          command:
+            - sh
+            - -c
+            - until psql "$DATABASE_URL" -c "SELECT 1 FROM app_users LIMIT 1" >/dev/null 2>&1; do sleep 2; done
+      containers:
+        - name: arda-admin
+          image: {{ include "arda.image" (dict "root" . "image" .Values.adminBootstrap.image) | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          envFrom:
+            - configMapRef:
+                name: {{ $fullName }}-config
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: DATABASE_URL
+            - name: ADMIN_EMAIL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: ADMIN_EMAIL
+            - name: ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: ADMIN_PASSWORD
+            - name: ADMIN_TENANT
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: ADMIN_TENANT
+          command:
+            - sh
+            - -c
+            - |
+              if [ -n "$ADMIN_EMAIL" ] && [ -n "$ADMIN_PASSWORD" ]; then
+                /usr/local/bin/arda-admin create "$ADMIN_EMAIL" "$ADMIN_PASSWORD" "$ADMIN_TENANT"
+              else
+                echo "ADMIN_EMAIL or ADMIN_PASSWORD empty; skipping bootstrap."
+              fi
+{{- end }}
+{{- if .Values.reliabilitySeed.enabled }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $fullName }}-reliability-seed-r{{ .Release.Revision }}
+  labels:
+    {{- include "arda.labels" . | nindent 4 }}
+    app.kubernetes.io/component: reliability-seed
+spec:
+  backoffLimit: 4
+  ttlSecondsAfterFinished: {{ .Values.reliabilitySeed.ttlSecondsAfterFinished }}
+  template:
+    metadata:
+      labels:
+        {{- include "arda.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: reliability-seed
+    spec:
+      serviceAccountName: {{ include "arda.serviceAccountName" . }}
+      restartPolicy: OnFailure
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+      {{- with .Values.reliabilitySeed.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.reliabilitySeed.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      initContainers:
+        - name: wait-reliability-schema
+          image: {{ .Values.database.clientImage | quote }}
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: RELIABILITY_DATABASE_URL
+          command:
+            - sh
+            - -c
+            - until psql "$DATABASE_URL" -c "SELECT 1 FROM reference_examples LIMIT 1" >/dev/null 2>&1; do sleep 2; done
+      containers:
+        - name: seed
+          image: {{ include "arda.image" (dict "root" . "image" .Values.reliabilityService.image) | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          envFrom:
+            - configMapRef:
+                name: {{ $fullName }}-config
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: RELIABILITY_DATABASE_URL
+            - name: DATABASE_DIRECT_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: RELIABILITY_DATABASE_DIRECT_URL
+          command:
+            - /app/.venv/bin/python
+            - scripts/ingest_seed_examples.py
+{{- end }}

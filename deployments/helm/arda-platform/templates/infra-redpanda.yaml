@@ -1,0 +1,108 @@
+{{- if .Values.redpanda.enabled }}
+{{- $fullName := include "arda.fullname" . -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullName }}-redpanda
+  labels:
+    {{- include "arda.labels" . | nindent 4 }}
+    app.kubernetes.io/component: redpanda
+spec:
+  type: ClusterIP
+  ports:
+    - name: kafka
+      port: {{ .Values.redpanda.kafkaPort }}
+      targetPort: kafka
+    - name: pandaproxy
+      port: {{ .Values.redpanda.pandaproxyPort }}
+      targetPort: pandaproxy
+  selector:
+    {{- include "arda.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: redpanda
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $fullName }}-redpanda
+  labels:
+    {{- include "arda.labels" . | nindent 4 }}
+    app.kubernetes.io/component: redpanda
+spec:
+  serviceName: {{ $fullName }}-redpanda
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "arda.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: redpanda
+  template:
+    metadata:
+      labels:
+        {{- include "arda.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: redpanda
+    spec:
+      serviceAccountName: {{ include "arda.serviceAccountName" . }}
+      securityContext:
+        fsGroup: 101
+      {{- with .Values.redpanda.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.redpanda.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: redpanda
+          image: {{ .Values.redpanda.image | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - rpk
+            - redpanda
+            - start
+            - --smp=1
+            - --memory={{ .Values.redpanda.memory }}
+            - --overprovisioned
+            - --kafka-addr=internal://0.0.0.0:{{ .Values.redpanda.kafkaPort }}
+            - --advertise-kafka-addr=internal://{{ $fullName }}-redpanda:{{ .Values.redpanda.kafkaPort }}
+            - --pandaproxy-addr=0.0.0.0:{{ .Values.redpanda.pandaproxyPort }}
+            - --advertise-pandaproxy-addr={{ $fullName }}-redpanda:{{ .Values.redpanda.pandaproxyPort }}
+          ports:
+            - name: kafka
+              containerPort: {{ .Values.redpanda.kafkaPort }}
+            - name: pandaproxy
+              containerPort: {{ .Values.redpanda.pandaproxyPort }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/redpanda/data
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - rpk cluster health | grep -E 'Healthy:.+true'
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - rpk cluster health | grep -E 'Healthy:.+true'
+            initialDelaySeconds: 30
+            periodSeconds: 15
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml .Values.redpanda.resources | nindent 12 }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- if .Values.redpanda.storage.storageClassName }}
+        storageClassName: {{ .Values.redpanda.storage.storageClassName | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.redpanda.storage.size }}
+{{- end }}

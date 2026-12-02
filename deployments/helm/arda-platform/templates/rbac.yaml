@@ -1,0 +1,35 @@
+{{- if and .Values.observability.enabled .Values.observability.alloy.enabled }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "arda.fullname" . }}-alloy
+  labels:
+    {{- include "arda.labels" . | nindent 4 }}
+    app.kubernetes.io/component: alloy
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "arda.fullname" . }}-alloy
+  labels:
+    {{- include "arda.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["nodes", "nodes/proxy", "services", "endpoints", "pods"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "arda.fullname" . }}-alloy
+  labels:
+    {{- include "arda.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "arda.fullname" . }}-alloy
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "arda.fullname" . }}-alloy
+    namespace: {{ .Release.Namespace }}
+{{- end }}

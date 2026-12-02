@@ -1,0 +1,184 @@
+# Multi-cloud K3s values (AWS core worker + Oracle light/async workers + GCP experimental worker)
+# Architecture:
+# - ARDA Core & Reliability DBs: External Neon PostgreSQL + pgvector
+# - Temporal Persistence: Dedicated External AWS RDS PostgreSQL (db.t4g.micro Free Tier, private VPC + TLS)
+# - Secrets: Supplied out-of-band via `secrets.existingSecret` (`arda-platform-secrets`)
+
+environment: k3s-multicloud
+
+image:
+  registry: ghcr.io/aswinsreeraj
+  pullPolicy: IfNotPresent
+  tag: "0.1.0"
+
+secrets:
+  create: false
+  existingSecret: arda-platform-secrets
+
+config:
+  appUrl: "https://app.arda.example.com"
+  devMockLlm: "false"
+
+# Core microservices scheduled on AWS worker (workload=core)
+gateway:
+  replicas: 1
+  nodeSelector:
+    workload: core
+  resources:
+    requests:
+      cpu: 100m
+      memory: 96Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
+registry:
+  replicas: 1
+  nodeSelector:
+    workload: core
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
+execution:
+  replicas: 1
+  nodeSelector:
+    workload: core
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
+worker:
+  replicas: 1
+  nodeSelector:
+    workload: core
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 384Mi
+
+reliabilityService:
+  replicas: 1
+  nodeSelector:
+    workload: core
+  resources:
+    requests:
+      cpu: 200m
+      memory: 640Mi
+    limits:
+      cpu: 1000m
+      memory: 1536Mi
+
+# Lightweight Go service scheduled on Oracle worker 1 (workload=light, 1 GB RAM, NoSchedule tainted)
+review:
+  replicas: 1
+  nodeSelector:
+    workload: light
+  tolerations:
+    - key: workload
+      operator: Equal
+      value: light
+      effect: NoSchedule
+  resources:
+    requests:
+      cpu: 25m
+      memory: 48Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
+
+migrations:
+  enabled: true
+  nodeSelector:
+    workload: core
+
+adminBootstrap:
+  enabled: true
+  nodeSelector:
+    workload: core
+
+reliabilitySeed:
+  enabled: false
+  nodeSelector:
+    workload: core
+
+# Remaining in-cluster stateful components pinned to AWS core node (Postgres removed to Neon + RDS)
+redpanda:
+  enabled: true
+  memory: 512M
+  nodeSelector:
+    workload: core
+  storage:
+    size: 10Gi
+    storageClassName: local-path
+
+vault:
+  enabled: true
+  devMode: false
+  nodeSelector:
+    workload: core
+  storage:
+    size: 2Gi
+    storageClassName: local-path
+
+temporal:
+  enabled: true
+  nodeSelector:
+    workload: core
+  persistence:
+    # Mount ConfigMap `arda-rds-ca` containing `global-bundle.pem` for strict RDS TLS verification
+    autoCreateDatabases: false
+    tls:
+      enabled: true
+      hostVerification: true
+      caBundleConfigMap: "arda-rds-ca"
+      caBundleKey: "global-bundle.pem"
+
+temporalUi:
+  enabled: true
+  nodeSelector:
+    workload: core
+
+# Disabled by default in constrained multi-cloud topology; enable only with sufficient AWS worker RAM
+observability:
+  enabled: false
+  prometheus:
+    nodeSelector:
+      workload: core
+  loki:
+    nodeSelector:
+      workload: core
+  tempo:
+    nodeSelector:
+      workload: core
+  grafana:
+    nodeSelector:
+      workload: core
+
+ingress:
+  enabled: true
+  className: traefik
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+  gatewayHost: api.arda.example.com
+  exposeTemporalUi: false
+  temporalUiHost: temporal.arda.example.com
+  exposeGrafana: false
+  grafanaHost: grafana.arda.example.com
+  tls:
+    enabled: true
+    secretName: arda-gateway-tls
+
+networkPolicy:
+  enabled: true

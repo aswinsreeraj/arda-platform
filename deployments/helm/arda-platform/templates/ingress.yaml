@@ -1,0 +1,65 @@
+{{- if .Values.ingress.enabled }}
+{{- $fullName := include "arda.fullname" . -}}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $fullName }}-gateway
+  labels:
+    {{- include "arda.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ingress
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- if .Values.ingress.className }}
+  ingressClassName: {{ .Values.ingress.className | quote }}
+  {{- end }}
+  {{- if .Values.ingress.tls.enabled }}
+  tls:
+    - hosts:
+        - {{ .Values.ingress.gatewayHost | quote }}
+        {{- if and .Values.ingress.exposeTemporalUi .Values.temporalUi.enabled }}
+        - {{ .Values.ingress.temporalUiHost | quote }}
+        {{- end }}
+        {{- if and .Values.ingress.exposeGrafana .Values.observability.enabled .Values.observability.grafana.enabled }}
+        - {{ .Values.ingress.grafanaHost | quote }}
+        {{- end }}
+      secretName: {{ .Values.ingress.tls.secretName | quote }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.ingress.gatewayHost | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $fullName }}-gateway
+                port:
+                  number: {{ .Values.gateway.port }}
+    {{- if and .Values.ingress.exposeTemporalUi .Values.temporalUi.enabled }}
+    - host: {{ .Values.ingress.temporalUiHost | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $fullName }}-temporal-ui
+                port:
+                  number: {{ .Values.temporalUi.port }}
+    {{- end }}
+    {{- if and .Values.ingress.exposeGrafana .Values.observability.enabled .Values.observability.grafana.enabled }}
+    - host: {{ .Values.ingress.grafanaHost | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $fullName }}-grafana
+                port:
+                  number: 3000
+    {{- end }}
+{{- end }}
