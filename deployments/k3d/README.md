@@ -35,7 +35,7 @@ k3d image import -c arda-local \
 ```
 
 ## 3. Supply Secrets Out-of-Band (Never Commit Credentials)
-Create the namespace and `arda-secrets` Secret pointing at your **local/dev** Neon endpoints:
+Create the namespace and `arda-platform-secrets` Secret pointing at your **local/dev** Neon endpoints:
 
 ```bash
 kubectl create namespace arda --dry-run=client -o yaml | kubectl apply -f -
@@ -43,7 +43,8 @@ kubectl create namespace arda --dry-run=client -o yaml | kubectl apply -f -
 PRODUCER_SECRET="arda-producer-secret-local-dev"
 PRODUCER_SECRETS_JSON="{\"arda.human-review-service\":{\"v1\":\"${PRODUCER_SECRET}\"},\"arda.gateway.review-worker\":{\"v1\":\"${PRODUCER_SECRET}\"},\"arda.workflow-engine\":{\"v1\":\"${PRODUCER_SECRET}\"}}"
 
-kubectl -n arda create secret generic arda-secrets \
+kubectl -n arda delete secret arda-platform-secrets --ignore-not-found
+kubectl -n arda create secret generic arda-platform-secrets \
   --from-literal=DATABASE_URL="postgres://<user>:<pass>@<core-pooler-host>/arda?sslmode=require" \
   --from-literal=DATABASE_DIRECT_URL="postgres://<user>:<pass>@<core-direct-host>/arda?sslmode=require" \
   --from-literal=RELIABILITY_DATABASE_URL="postgres://<user>:<pass>@<rel-pooler-host>/arda_reliability?sslmode=require" \

@@ -11,7 +11,7 @@ image:
 
 secrets:
   create: false
-  existingSecret: arda-secrets
+  existingSecret: arda-platform-secrets
 
 config:
   appUrl: "http://localhost:5174"

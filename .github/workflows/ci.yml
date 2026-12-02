@@ -1,0 +1,220 @@
+name: ARDA CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  helm-and-manifests:
+    name: Helm & YAML Validation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout root repository
+        uses: actions/checkout@v7
+
+      - name: Setup Helm
+        uses: azure/setup-helm@v5
+        with:
+          version: v4.3.0
+
+      - name: Setup Python for YAML checks
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+
+      - name: Validate YAML syntax across deployments and workflows
+        run: |
+          python3 -m pip install --quiet pyyaml
+          python3 - <<'PY'
+          import pathlib, sys, yaml
+
+          roots = [pathlib.Path("deployments"), pathlib.Path(".github")]
+          errors = 0
+          checked = 0
+          for root in roots:
+              for path in sorted(list(root.rglob("*.yml")) + list(root.rglob("*.yaml"))):
+                  # Skip Helm templates which contain Go template directives
+                  if "templates" in path.parts or "archive" in path.parts:
+                      continue
+                  checked += 1
+                  try:
+                      list(yaml.safe_load_all(path.read_text(encoding="utf-8")))
+                  except Exception as exc:
+                      print(f"INVALID YAML: {path}: {exc}", file=sys.stderr)
+                      errors += 1
+          print(f"Validated {checked} YAML files with {errors} error(s).")
+          sys.exit(1 if errors else 0)
+          PY
+
+      - name: Lint Helm chart (local and multi-cloud K3s values)
+        run: |
+          helm lint deployments/helm/arda-platform -f deployments/helm/arda-platform/values-local.yaml
+          helm lint deployments/helm/arda-platform -f deployments/helm/arda-platform/values-k3s.yaml
+
+      - name: Render Helm templates and verify external-DB invariants
+        run: |
+          helm template arda deployments/helm/arda-platform \
+            -f deployments/helm/arda-platform/values-local.yaml \
+            --set secrets.create=true \
+            --set secrets.databaseUrl="postgres://user:pass@ep-ci-pooler.aws.neon.tech/arda?sslmode=require" \
+            --set secrets.databaseDirectUrl="postgres://user:pass@ep-ci.aws.neon.tech/arda?sslmode=require" \
+            --set secrets.reliabilityDatabaseUrl="postgres://user:pass@ep-ci-rel-pooler.aws.neon.tech/arda_reliability?sslmode=require" \
+            --set secrets.reliabilityDatabaseDirectUrl="postgres://user:pass@ep-ci-rel.aws.neon.tech/arda_reliability?sslmode=require" \
+            --set secrets.jwtSecret="ci-jwt-secret" \
+            --set secrets.redpandaProducerSecret="ci-hmac-secret" \
+            > /tmp/rendered-local.yaml
+
+          helm template arda deployments/helm/arda-platform \
+            -f deployments/helm/arda-platform/values-k3s.yaml \
+            > /tmp/rendered-k3s.yaml
+
+          # Ensure no in-cluster PostgreSQL StatefulSet or `:latest` image tag ships in production manifests
+          if grep -E "kind: StatefulSet" -A8 /tmp/rendered-k3s.yaml | grep -qi "postgres"; then
+            echo "ERROR: Unexpected PostgreSQL StatefulSet found in K3s chart output" >&2
+            exit 1
+          fi
+          if grep -E "image:.*:latest" /tmp/rendered-k3s.yaml; then
+            echo "ERROR: Mutable :latest image tag found in values-k3s.yaml manifests" >&2
+            exit 1
+          fi
+
+  terraform-validate:
+    name: Terraform Format & Validate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout root repository
+        uses: actions/checkout@v7
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "1.15.8"
+          terraform_wrapper: false
+
+      - name: Check Terraform formatting
+        run: terraform fmt -check -recursive deployments/terraform
+
+      - name: Initialize Terraform (no backend)
+        run: terraform -chdir=deployments/terraform init -backend=false
+
+      - name: Validate Terraform configuration
+        run: terraform -chdir=deployments/terraform validate
+
+  go-services:
+    name: Go Services (Vet & Unit Tests)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout root repository
+        uses: actions/checkout@v7
+        with:
+          submodules: false
+
+      - name: Checkout arda submodule over HTTPS
+        env:
+          GH_PAT: ${{ secrets.GH_PAT }}
+        run: |
+          if [ -n "$GH_PAT" ]; then
+            git config --global url."https://x-access-token:${GH_PAT}@github.com/".insteadOf "git@github.com:"
+          else
+            git config --global url."https://github.com/".insteadOf "git@github.com:"
+          fi
+          git submodule sync -- arda
+          git submodule update --init --depth 1 arda
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: arda/go.mod
+          cache-dependency-path: arda/go.sum
+
+      - name: Run go vet
+        working-directory: arda
+        run: go vet ./...
+
+      - name: Run Go unit tests
+        working-directory: arda
+        run: |
+          go test \
+            ./cmd/... \
+            ./pkg/database/... \
+            ./pkg/metrics/... \
+            ./pkg/agentruntime/... \
+            ./services/execution/... \
+            ./services/gateway/... \
+            ./services/registry/domain/... \
+            ./services/registry/grpc/... \
+            ./services/registry/http/... \
+            ./services/registry/service/... \
+            ./services/review/events/... \
+            ./services/review/grpc/... \
+            ./services/review/service/...
+
+  reliability-service:
+    name: Reliability Service (Lint, Typecheck & Unit Tests)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout root repository
+        uses: actions/checkout@v7
+        with:
+          submodules: false
+
+      - name: Checkout arda-reliability-service submodule over HTTPS
+        env:
+          GH_PAT: ${{ secrets.GH_PAT }}
+        run: |
+          if [ -n "$GH_PAT" ]; then
+            git config --global url."https://x-access-token:${GH_PAT}@github.com/".insteadOf "git@github.com:"
+          else
+            git config --global url."https://github.com/".insteadOf "git@github.com:"
+          fi
+          git submodule sync -- arda-reliability-service
+          git submodule update --init --depth 1 arda-reliability-service
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          working-directory: arda-reliability-service
+
+      - name: Install dependencies
+        working-directory: arda-reliability-service
+        run: uv sync --frozen --dev
+
+      - name: Run Ruff on infrastructure and unit test modules
+        working-directory: arda-reliability-service
+        run: |
+          uv run ruff check \
+            src/arda_reliability_service/__init__.py \
+            src/arda_reliability_service/config.py \
+            src/arda_reliability_service/infrastructure/database/connection.py \
+            alembic/env.py \
+            tests/unit/test_database_config.py
+
+      - name: Run Mypy typecheck
+        working-directory: arda-reliability-service
+        run: uv run mypy src/
+
+      - name: Run Pytest unit & API lifecycle tests
+        working-directory: arda-reliability-service
+        run: |
+          uv run pytest \
+            tests/unit/test_database_config.py \
+            tests/test_grpc_server_lifecycle.py \
+            tests/test_opentelemetry_tracing.py \
+            tests/api/test_http_endpoints.py \
+            -v

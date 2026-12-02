@@ -1,0 +1,37 @@
+# Copy to terraform.tfvars (gitignored) and populate real values before running `terraform apply`.
+
+cluster_name         = "arda-k3s"
+admin_cidr           = "YOUR.PUBLIC.IP.ADDRESS/32"
+ssh_public_key       = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... your-key"
+ssh_private_key_path = "~/.ssh/id_ed25519"
+wireguard_port       = 51820
+
+enable_aws          = true
+enable_rds_temporal = true
+enable_oci          = true
+enable_gcp          = true
+
+# AWS (ap-southeast-1 recommended to match Neon ap-southeast-1)
+aws_region               = "ap-southeast-1"
+aws_server_instance_type = "t3.small"
+aws_worker_instance_type = "t3.small"
+
+# AWS RDS Temporal Free Tier (pass password via `export TF_VAR_rds_master_password=...`)
+rds_instance_class   = "db.t4g.micro"
+rds_engine_version   = "16.11"
+rds_db_name          = "temporal"
+rds_master_username  = "temporal_admin"
+# rds_master_password = ""
+
+# Oracle Cloud (x86_64 VM.Standard.E2.1.Micro)
+oci_tenancy_ocid     = "ocid1.tenancy.oc1..example"
+oci_user_ocid        = "ocid1.user.oc1..example"
+oci_fingerprint      = "aa:bb:cc:..."
+oci_private_key_path = "~/.oci/oci_api_key.pem"
+oci_compartment_ocid = "ocid1.compartment.oc1..example"
+oci_region           = "ap-hyderabad-1"
+
+# Google Cloud (x86_64 e2-micro)
+gcp_project_id = "your-gcp-project-id"
+gcp_region     = "us-central1"
+gcp_zone       = "us-central1-a"

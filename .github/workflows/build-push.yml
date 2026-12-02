@@ -1,0 +1,215 @@
+name: Build & Push Container Images (GHCR)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "arda"
+      - "arda/**"
+      - "arda-reliability-service"
+      - "arda-reliability-service/**"
+      - ".github/workflows/build-push.yml"
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Explicit release tag (e.g. 0.1.0) pushed alongside git SHA tag"
+        required: false
+        type: string
+      update_gitops_tag:
+        description: "Update deployments/helm/arda-platform/values-k3s.yaml image.tag on main"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: build-push-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  resolve-tag:
+    name: Resolve Immutable Image Tag
+    runs-on: ubuntu-latest
+    outputs:
+      release_tag: ${{ steps.tag.outputs.release_tag }}
+    steps:
+      - name: Compute image tag
+        id: tag
+        run: |
+          if [ -n "${{ inputs.image_tag }}" ]; then
+            TAG="${{ inputs.image_tag }}"
+          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME#v}"
+          else
+            TAG="sha-${GITHUB_SHA::7}"
+          fi
+          echo "release_tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+  build-go-services:
+    name: Build & Push Go (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    needs: resolve-tag
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - gateway
+          - registry
+          - execution
+          - review
+          - worker
+          - admin
+          - migrate
+    steps:
+      - name: Checkout root repository
+        uses: actions/checkout@v7
+        with:
+          submodules: false
+
+      - name: Checkout arda submodule over HTTPS
+        env:
+          GH_PAT: ${{ secrets.GH_PAT }}
+        run: |
+          if [ -n "$GH_PAT" ]; then
+            git config --global url."https://x-access-token:${GH_PAT}@github.com/".insteadOf "git@github.com:"
+          else
+            git config --global url."https://github.com/".insteadOf "git@github.com:"
+          fi
+          git submodule sync -- arda
+          git submodule update --init --depth 1 arda
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata (no mutable latest tag)
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/arda-${{ matrix.target }}
+          tags: |
+            type=sha,prefix=sha-,format=short
+            type=raw,value=${{ needs.resolve-tag.outputs.release_tag }}
+
+      - name: Build and push image
+        uses: docker/build-push-action@v7
+        with:
+          context: ./arda
+          file: ./arda/Dockerfile
+          target: ${{ matrix.target }}
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=arda-${{ matrix.target }}
+          cache-to: type=gha,mode=max,scope=arda-${{ matrix.target }}
+
+  build-reliability-service:
+    name: Build & Push Reliability Service
+    runs-on: ubuntu-latest
+    needs: resolve-tag
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout root repository
+        uses: actions/checkout@v7
+        with:
+          submodules: false
+
+      - name: Checkout arda-reliability-service submodule over HTTPS
+        env:
+          GH_PAT: ${{ secrets.GH_PAT }}
+        run: |
+          if [ -n "$GH_PAT" ]; then
+            git config --global url."https://x-access-token:${GH_PAT}@github.com/".insteadOf "git@github.com:"
+          else
+            git config --global url."https://github.com/".insteadOf "git@github.com:"
+          fi
+          git submodule sync -- arda-reliability-service
+          git submodule update --init --depth 1 arda-reliability-service
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata (no mutable latest tag)
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/arda-reliability-service
+          tags: |
+            type=sha,prefix=sha-,format=short
+            type=raw,value=${{ needs.resolve-tag.outputs.release_tag }}
+
+      - name: Build and push image
+        uses: docker/build-push-action@v7
+        with:
+          context: ./arda-reliability-service
+          file: ./arda-reliability-service/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=arda-reliability-service
+          cache-to: type=gha,mode=max,scope=arda-reliability-service
+
+  update-gitops-tag:
+    name: Bump Helm GitOps Image Tag
+    runs-on: ubuntu-latest
+    needs:
+      - resolve-tag
+      - build-go-services
+      - build-reliability-service
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.update_gitops_tag == true
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout root repository on main
+        uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - name: Update values-k3s.yaml image tag
+        run: |
+          python3 - <<'PY'
+          import pathlib, re
+
+          tag = "${{ needs.resolve-tag.outputs.release_tag }}"
+          path = pathlib.Path("deployments/helm/arda-platform/values-k3s.yaml")
+          content = path.read_text(encoding="utf-8")
+          updated, count = re.subn(r'(^\s*tag:\s*).*$', f'\\1"{tag}"', content, count=1, flags=re.M)
+          assert count == 1, "Failed to update image.tag in values-k3s.yaml"
+          path.write_text(updated, encoding="utf-8")
+          PY
+
+      - name: Commit and push updated GitOps image tag
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet deployments/helm/arda-platform/values-k3s.yaml; then
+            echo "No image tag change detected."
+            exit 0
+          fi
+          git add deployments/helm/arda-platform/values-k3s.yaml
+          git commit -m "chore(gitops): bump values-k3s image.tag to ${{ needs.resolve-tag.outputs.release_tag }}"
+          git push origin HEAD:main

@@ -17,3 +17,17 @@ Thumbs.db
 
 push-all.sh
 PHASE0_PHASE1_REPORT.md
+
+# Terraform state & secret variables
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+deployments/terraform/*.tfvars
+!deployments/terraform/*.tfvars.example
+
+# Generated Ansible inventory, kubeconfigs, and private keys
+deployments/ansible/inventory/hosts.ini
+deployments/ansible/.kube/
+*.pem
+*.key

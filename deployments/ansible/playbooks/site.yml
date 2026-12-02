@@ -1,0 +1,9 @@
+---
+- name: Step 1 - Configure Full-Mesh WireGuard Network
+  ansible.builtin.import_playbook: 01-wireguard.yml
+
+- name: Step 2 - Provision Multi-Cloud K3s Cluster over WireGuard
+  ansible.builtin.import_playbook: 02-k3s-cluster.yml
+
+- name: Step 3 - Bootstrap cert-manager, RDS CA Bundle, and Argo CD
+  ansible.builtin.import_playbook: 03-platform-bootstrap.yml

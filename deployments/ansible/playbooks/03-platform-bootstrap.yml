@@ -1,0 +1,164 @@
+---
+- name: Bootstrap Platform Operators, AWS RDS CA Bundle, and Argo CD
+  hosts: k3s_server
+  become: true
+  vars:
+    helm_version: "v4.3.0"
+    cert_manager_chart_version: "v1.21.3"
+    argocd_chart_version: "10.20.4"
+    arda_namespace: "arda"
+    argocd_namespace: "argocd"
+    cert_manager_namespace: "cert-manager"
+    rds_ca_bundle_url: "https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem"
+    rds_ca_local_path: "/tmp/arda-rds-global-bundle.pem"
+    deploy_argocd_apps: false
+  environment:
+    KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+  tasks:
+    - name: Install Helm CLI if missing or outdated
+      ansible.builtin.shell: |
+        set -euo pipefail
+        if command -v helm >/dev/null 2>&1 && helm version --short | grep -q "{{ helm_version }}"; then
+          exit 0
+        fi
+        curl -fsSL https://get.helm.sh/helm-{{ helm_version }}-linux-amd64.tar.gz -o /tmp/helm.tgz
+        tar -xzf /tmp/helm.tgz -C /tmp linux-amd64/helm
+        install -m 0755 /tmp/linux-amd64/helm /usr/local/bin/helm
+        rm -rf /tmp/helm.tgz /tmp/linux-amd64
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Ensure core platform namespaces exist
+      ansible.builtin.shell: |
+        set -euo pipefail
+        for ns in {{ arda_namespace }} {{ cert_manager_namespace }} {{ argocd_namespace }}; do
+          kubectl create namespace "$ns" --dry-run=client -o yaml | kubectl apply -f -
+        done
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Install or upgrade cert-manager via OCI Helm chart
+      ansible.builtin.command: >
+        helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager
+        --version {{ cert_manager_chart_version }}
+        --namespace {{ cert_manager_namespace }}
+        --set crds.enabled=true
+        --set nodeSelector.workload=core
+        --set webhook.nodeSelector.workload=core
+        --set cainjector.nodeSelector.workload=core
+        --wait --timeout 5m
+      changed_when: false
+
+    - name: Download official AWS RDS global CA bundle
+      ansible.builtin.get_url:
+        url: "{{ rds_ca_bundle_url }}"
+        dest: "{{ rds_ca_local_path }}"
+        mode: "0644"
+        force: true
+
+    - name: Create or update arda-rds-ca ConfigMap in arda namespace
+      ansible.builtin.shell: |
+        set -euo pipefail
+        kubectl create configmap arda-rds-ca \
+          --from-file=global-bundle.pem={{ rds_ca_local_path }} \
+          --namespace {{ arda_namespace }} \
+          --dry-run=client -o yaml | kubectl apply -f -
+        rm -f {{ rds_ca_local_path }}
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Add Argo CD Helm repository
+      ansible.builtin.command: helm repo add argo https://argoproj.github.io/argo-helm
+      register: argo_repo_add
+      changed_when: "'has been added' in argo_repo_add.stdout"
+      failed_when: argo_repo_add.rc != 0 and 'already exists' not in argo_repo_add.stderr
+
+    - name: Update Helm repositories
+      ansible.builtin.command: helm repo update argo
+      changed_when: false
+
+    - name: Install or upgrade Argo CD in constrained resource mode
+      ansible.builtin.shell: |
+        set -euo pipefail
+        cat <<'EOF' > /tmp/argocd-values.yaml
+        global:
+          nodeSelector:
+            workload: core
+        configs:
+          params:
+            server.insecure: true
+        dex:
+          enabled: false
+        notifications:
+          enabled: false
+        applicationSet:
+          enabled: false
+        controller:
+          resources:
+            requests:
+              cpu: 50m
+              memory: 192Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+        server:
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi
+        repoServer:
+          resources:
+            requests:
+              cpu: 25m
+              memory: 96Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi
+        redis:
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+        EOF
+        helm upgrade --install argocd argo/argo-cd \
+          --version {{ argocd_chart_version }} \
+          --namespace {{ argocd_namespace }} \
+          --values /tmp/argocd-values.yaml \
+          --wait --timeout 8m
+        rm -f /tmp/argocd-values.yaml
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Copy Argo CD GitOps manifests when deploy_argocd_apps is enabled
+      when: deploy_argocd_apps | bool
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../argocd/"
+        dest: /tmp/arda-argocd-manifests/
+        mode: "0644"
+
+    - name: Apply ClusterIssuer and Argo CD Application manifests when enabled
+      when: deploy_argocd_apps | bool
+      ansible.builtin.shell: |
+        set -euo pipefail
+        kubectl apply -f /tmp/arda-argocd-manifests/cluster-issuer.yaml
+        kubectl apply -f /tmp/arda-argocd-manifests/arda-platform-app.yaml
+        rm -rf /tmp/arda-argocd-manifests
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Print bootstrap summary and next manual steps
+      ansible.builtin.debug:
+        msg:
+          - "cert-manager ({{ cert_manager_chart_version }}), ConfigMap/arda-rds-ca, and Argo CD ({{ argocd_chart_version }}) are installed."
+          - "Next: create Secret/arda-platform-secrets in namespace '{{ arda_namespace }}' before applying deployments/argocd/arda-platform-app.yaml."

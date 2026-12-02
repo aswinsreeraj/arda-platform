@@ -86,14 +86,12 @@ spec:
                   name: {{ $secretName }}
                   key: TEMPORAL_POSTGRES_PASSWORD
             - name: PGDATABASE
-              value: {{ $p.database | quote }}
+              value: {{ ternary "postgres" $p.database $p.autoCreateDatabases | quote }}
             {{- if $p.tls.enabled }}
             - name: PGSSLMODE
               value: {{ ternary "verify-full" "require" $p.tls.hostVerification | quote }}
-            {{- if $caMap }}
             - name: PGSSLROOTCERT
-              value: {{ $caPath | quote }}
-            {{- end }}
+              value: {{ ternary $caPath "system" (ne $caMap "") | quote }}
             {{- else }}
             - name: PGSSLMODE
               value: "disable"
