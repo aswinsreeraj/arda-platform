@@ -59,7 +59,12 @@ execution:
 worker:
   replicas: 1
   nodeSelector:
-    workload: core
+    workload: async
+  tolerations:
+    - key: workload
+      operator: Equal
+      value: async
+      effect: NoSchedule
   resources:
     requests:
       cpu: 100m
@@ -74,8 +79,8 @@ reliabilityService:
     workload: core
   resources:
     requests:
-      cpu: 200m
-      memory: 640Mi
+      cpu: 150m
+      memory: 384Mi
     limits:
       cpu: 1000m
       memory: 1536Mi
@@ -116,12 +121,19 @@ reliabilitySeed:
 # Remaining in-cluster stateful components pinned to AWS core node (Postgres removed to Neon + RDS)
 redpanda:
   enabled: true
-  memory: 512M
+  memory: 384M
   nodeSelector:
     workload: core
   storage:
     size: 10Gi
     storageClassName: local-path
+  resources:
+    requests:
+      cpu: 100m
+      memory: 384Mi
+    limits:
+      cpu: 1000m
+      memory: 768Mi
 
 vault:
   enabled: true
@@ -148,7 +160,12 @@ temporal:
 temporalUi:
   enabled: true
   nodeSelector:
-    workload: core
+    workload: experimental
+  tolerations:
+    - key: workload
+      operator: Equal
+      value: experimental
+      effect: NoSchedule
 
 # Disabled by default in constrained multi-cloud topology; enable only with sufficient AWS worker RAM
 observability:

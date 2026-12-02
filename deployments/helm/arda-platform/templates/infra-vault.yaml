@@ -139,7 +139,6 @@ spec:
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args:
             - server
-            - -config=/vault/config/vault.hcl
           env:
             - name: VAULT_ADDR
               value: "http://127.0.0.1:{{ .Values.vault.port }}"

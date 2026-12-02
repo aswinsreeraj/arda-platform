@@ -113,6 +113,9 @@
               cpu: 250m
               memory: 256Mi
         repoServer:
+          env:
+            - name: ARGOCD_GIT_MODULES_ENABLED
+              value: "false"
           resources:
             requests:
               cpu: 25m
