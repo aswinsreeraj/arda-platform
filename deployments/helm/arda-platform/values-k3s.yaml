@@ -16,7 +16,7 @@ secrets:
   existingSecret: arda-platform-secrets
 
 config:
-  appUrl: "https://app.arda.example.com"
+  appUrl: "https://aswinsreeraj.online"
   devMockLlm: "false"
 
 # Core microservices scheduled on AWS worker (workload=core)
@@ -171,11 +171,11 @@ ingress:
   className: traefik
   annotations:
     cert-manager.io/cluster-issuer: letsencrypt-prod
-  gatewayHost: api.arda.example.com
+  gatewayHost: arda-api.aswinsreeraj.online
   exposeTemporalUi: false
-  temporalUiHost: temporal.arda.example.com
+  temporalUiHost: temporal.aswinsreeraj.online
   exposeGrafana: false
-  grafanaHost: grafana.arda.example.com
+  grafanaHost: grafana.aswinsreeraj.online
   tls:
     enabled: true
     secretName: arda-gateway-tls

@@ -5,8 +5,7 @@ metadata:
   name: letsencrypt-staging
 spec:
   acme:
-    # Replace with your operational email before applying
-    email: ops@arda.example.com
+    email: aswinsreeraj96@gmail.com
     server: https://acme-staging-v02.api.letsencrypt.org/directory
     privateKeySecretRef:
       name: letsencrypt-staging-account-key
@@ -21,8 +20,7 @@ metadata:
   name: letsencrypt-prod
 spec:
   acme:
-    # Replace with your operational email before applying
-    email: ops@arda.example.com
+    email: aswinsreeraj96@gmail.com
     server: https://acme-v02.api.letsencrypt.org/directory
     privateKeySecretRef:
       name: letsencrypt-prod-account-key

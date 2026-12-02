@@ -7,15 +7,21 @@
     wg_iface: wg0
     k3s_server_wg_ip: "{{ hostvars[groups['k3s_server'][0]].wg_ip }}"
   tasks:
-    - name: Configure firewall rules restricting K3s control plane ports to WireGuard
+    - name: Configure firewall rules restricting K3s control plane ports on public interface
       ansible.builtin.shell: |
         set -eu
-        # Allow K3s API (6443), Flannel VXLAN (8472/udp), Kubelet (10250), and metrics only on WireGuard wg0
+        EXT_IF="$(ip route show default | awk '{print $5; exit}')"
+        # Remove any legacy '! -i wg0' DROP rules that also block loopback/pod traffic
         for spec in "tcp:6443" "udp:8472" "tcp:10250"; do
           proto="${spec%%:*}"
           port="${spec##*:}"
+          while iptables -C INPUT ! -i {{ wg_iface }} -p "$proto" --dport "$port" -j DROP 2>/dev/null; do
+            iptables -D INPUT ! -i {{ wg_iface }} -p "$proto" --dport "$port" -j DROP
+          done
           iptables -C INPUT -i {{ wg_iface }} -p "$proto" --dport "$port" -j ACCEPT 2>/dev/null || iptables -I INPUT 1 -i {{ wg_iface }} -p "$proto" --dport "$port" -j ACCEPT
-          iptables -C INPUT ! -i {{ wg_iface }} -p "$proto" --dport "$port" -j DROP 2>/dev/null || iptables -A INPUT ! -i {{ wg_iface }} -p "$proto" --dport "$port" -j DROP
+          if [ -n "$EXT_IF" ] && [ "$EXT_IF" != "{{ wg_iface }}" ]; then
+            iptables -C INPUT -i "$EXT_IF" -p "$proto" --dport "$port" -j DROP 2>/dev/null || iptables -A INPUT -i "$EXT_IF" -p "$proto" --dport "$port" -j DROP
+          fi
         done
         if command -v netfilter-persistent >/dev/null 2>&1; then
           netfilter-persistent save || true
@@ -34,7 +40,6 @@
           INSTALL_K3S_EXEC="server \
             --node-ip={{ wg_ip }} \
             --advertise-address={{ wg_ip }} \
-            --bind-address={{ wg_ip }} \
             --flannel-iface={{ wg_iface }} \
             --flannel-backend=vxlan \
             --tls-san={{ wg_ip }} \
@@ -43,7 +48,6 @@
           sh -
       args:
         executable: /bin/bash
-        creates: /etc/systemd/system/k3s.service
 
     - name: Wait for K3s API server to listen on WireGuard IP
       ansible.builtin.wait_for:
@@ -100,14 +104,20 @@
     k3s_url: "{{ hostvars[k3s_server_host].k3s_server_url }}"
     k3s_token: "{{ hostvars[k3s_server_host].k3s_join_token }}"
   tasks:
-    - name: Configure firewall rules restricting K3s agent ports to WireGuard
+    - name: Configure firewall rules restricting K3s agent ports on public interface
       ansible.builtin.shell: |
         set -eu
+        EXT_IF="$(ip route show default | awk '{print $5; exit}')"
         for spec in "udp:8472" "tcp:10250"; do
           proto="${spec%%:*}"
           port="${spec##*:}"
+          while iptables -C INPUT ! -i {{ wg_iface }} -p "$proto" --dport "$port" -j DROP 2>/dev/null; do
+            iptables -D INPUT ! -i {{ wg_iface }} -p "$proto" --dport "$port" -j DROP
+          done
           iptables -C INPUT -i {{ wg_iface }} -p "$proto" --dport "$port" -j ACCEPT 2>/dev/null || iptables -I INPUT 1 -i {{ wg_iface }} -p "$proto" --dport "$port" -j ACCEPT
-          iptables -C INPUT ! -i {{ wg_iface }} -p "$proto" --dport "$port" -j DROP 2>/dev/null || iptables -A INPUT ! -i {{ wg_iface }} -p "$proto" --dport "$port" -j DROP
+          if [ -n "$EXT_IF" ] && [ "$EXT_IF" != "{{ wg_iface }}" ]; then
+            iptables -C INPUT -i "$EXT_IF" -p "$proto" --dport "$port" -j DROP 2>/dev/null || iptables -A INPUT -i "$EXT_IF" -p "$proto" --dport "$port" -j DROP
+          fi
         done
         if command -v netfilter-persistent >/dev/null 2>&1; then
           netfilter-persistent save || true
