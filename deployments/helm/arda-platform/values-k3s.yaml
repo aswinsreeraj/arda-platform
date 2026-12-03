@@ -16,7 +16,8 @@ secrets:
   existingSecret: arda-platform-secrets
 
 config:
-  appUrl: "https://aswinsreeraj.online"
+  appUrl: "https://arda.aswinsreeraj.online"
+  mailtrapFrom: "no-reply@arda.platform"
   devMockLlm: "false"
 
 # Core microservices scheduled on AWS worker (workload=core)
