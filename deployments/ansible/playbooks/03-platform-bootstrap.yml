@@ -42,9 +42,15 @@
     - name: Install or upgrade cert-manager via OCI Helm chart
       ansible.builtin.shell: |
         set -euo pipefail
-        cat <<'EOF' > /tmp/cert-manager-values.yaml
+        if kubectl get crd clusterissuers.cert-manager.io >/dev/null 2>&1; then
+          CM_CRDS="false"
+        else
+          CM_CRDS="true"
+        fi
+        cat <<EOF > /tmp/cert-manager-values.yaml
         crds:
-          enabled: true
+          enabled: ${CM_CRDS}
+          keep: true
         nodeSelector:
           kubernetes.io/hostname: "{{ inventory_hostname }}"
         webhook:
@@ -96,13 +102,22 @@
     - name: Install or upgrade Argo CD in constrained resource mode
       ansible.builtin.shell: |
         set -euo pipefail
-        cat <<'EOF' > /tmp/argocd-values.yaml
+        if kubectl get crd applications.argoproj.io >/dev/null 2>&1; then
+          CRDS_INSTALL="false"
+        else
+          CRDS_INSTALL="true"
+        fi
+        cat <<EOF > /tmp/argocd-values.yaml
+        crds:
+          install: ${CRDS_INSTALL}
+          keep: true
         global:
           nodeSelector:
             kubernetes.io/hostname: "{{ inventory_hostname }}"
         configs:
           params:
             server.insecure: true
+            reposerver.enable.git.submodule: "false"
         dex:
           enabled: false
         notifications:
@@ -126,9 +141,6 @@
               cpu: 250m
               memory: 256Mi
         repoServer:
-          env:
-            - name: ARGOCD_GIT_MODULES_ENABLED
-              value: "false"
           resources:
             requests:
               cpu: 25m
