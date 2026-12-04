@@ -190,7 +190,7 @@ ingress:
   annotations:
     cert-manager.io/cluster-issuer: letsencrypt-prod
   gatewayHost: arda-api.aswinsreeraj.online
-  exposeTemporalUi: false
+  exposeTemporalUi: true
   temporalUiHost: temporal.aswinsreeraj.online
   exposeGrafana: false
   grafanaHost: grafana.aswinsreeraj.online
