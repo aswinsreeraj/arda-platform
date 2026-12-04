@@ -71,13 +71,17 @@ spec:
               path: /v1/sys/health?standbyok=true
               port: http
             initialDelaySeconds: 3
-            periodSeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
           livenessProbe:
             httpGet:
               path: /v1/sys/health?standbyok=true
               port: http
             initialDelaySeconds: 10
-            periodSeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 6
           resources:
             {{- toYaml .Values.vault.resources | nindent 12 }}
 {{- else }}
@@ -156,13 +160,17 @@ spec:
               path: /v1/sys/health?standbyok=true
               port: http
             initialDelaySeconds: 5
-            periodSeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
           livenessProbe:
             httpGet:
               path: /v1/sys/health?standbyok=true&sealedcode=200&uninitcode=200
               port: http
             initialDelaySeconds: 15
-            periodSeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 6
           resources:
             {{- toYaml .Values.vault.resources | nindent 12 }}
       volumes:

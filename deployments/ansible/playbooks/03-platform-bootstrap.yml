@@ -40,15 +40,28 @@
       changed_when: false
 
     - name: Install or upgrade cert-manager via OCI Helm chart
-      ansible.builtin.command: >
-        helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager
-        --version {{ cert_manager_chart_version }}
-        --namespace {{ cert_manager_namespace }}
-        --set crds.enabled=true
-        --set nodeSelector.workload=core
-        --set webhook.nodeSelector.workload=core
-        --set cainjector.nodeSelector.workload=core
-        --wait --timeout 5m
+      ansible.builtin.shell: |
+        set -euo pipefail
+        cat <<'EOF' > /tmp/cert-manager-values.yaml
+        crds:
+          enabled: true
+        nodeSelector:
+          kubernetes.io/hostname: "{{ inventory_hostname }}"
+        webhook:
+          nodeSelector:
+            kubernetes.io/hostname: "{{ inventory_hostname }}"
+        cainjector:
+          nodeSelector:
+            kubernetes.io/hostname: "{{ inventory_hostname }}"
+        EOF
+        helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager \
+          --version {{ cert_manager_chart_version }} \
+          --namespace {{ cert_manager_namespace }} \
+          --values /tmp/cert-manager-values.yaml \
+          --wait --timeout 5m
+        rm -f /tmp/cert-manager-values.yaml
+      args:
+        executable: /bin/bash
       changed_when: false
 
     - name: Download official AWS RDS global CA bundle
@@ -86,7 +99,7 @@
         cat <<'EOF' > /tmp/argocd-values.yaml
         global:
           nodeSelector:
-            workload: core
+            kubernetes.io/hostname: "{{ inventory_hostname }}"
         configs:
           params:
             server.insecure: true
