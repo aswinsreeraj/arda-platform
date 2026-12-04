@@ -5,6 +5,8 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: {{ $fullName }}-db-migrate-r{{ .Release.Revision }}
+  annotations:
+    argocd.argoproj.io/sync-options: Force=true,Replace=true
   labels:
     {{- include "arda.labels" . | nindent 4 }}
     app.kubernetes.io/component: db-migrate
@@ -72,6 +74,8 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: {{ $fullName }}-reliability-migrate-r{{ .Release.Revision }}
+  annotations:
+    argocd.argoproj.io/sync-options: Force=true,Replace=true
   labels:
     {{- include "arda.labels" . | nindent 4 }}
     app.kubernetes.io/component: reliability-migrate
@@ -148,6 +152,8 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: {{ $fullName }}-temporal-ns-r{{ .Release.Revision }}
+  annotations:
+    argocd.argoproj.io/sync-options: Force=true,Replace=true
   labels:
     {{- include "arda.labels" . | nindent 4 }}
     app.kubernetes.io/component: temporal-namespace-init
@@ -198,6 +204,8 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: {{ $fullName }}-admin-bootstrap-r{{ .Release.Revision }}
+  annotations:
+    argocd.argoproj.io/sync-options: Force=true,Replace=true
   labels:
     {{- include "arda.labels" . | nindent 4 }}
     app.kubernetes.io/component: admin-bootstrap
@@ -290,6 +298,8 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: {{ $fullName }}-reliability-seed-r{{ .Release.Revision }}
+  annotations:
+    argocd.argoproj.io/sync-options: Force=true,Replace=true
   labels:
     {{- include "arda.labels" . | nindent 4 }}
     app.kubernetes.io/component: reliability-seed
