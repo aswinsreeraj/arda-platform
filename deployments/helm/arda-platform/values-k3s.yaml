@@ -9,7 +9,7 @@ environment: k3s-multicloud
 image:
   registry: ghcr.io/aswinsreeraj
   pullPolicy: IfNotPresent
-  tag: "0.1.0"
+  tag: "0.2.0"
 
 secrets:
   create: false
