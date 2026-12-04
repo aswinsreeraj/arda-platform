@@ -36,6 +36,7 @@ data:
   MAILTRAP_PORT: {{ .Values.config.mailtrapPort | quote }}
   MAILTRAP_FROM: {{ .Values.config.mailtrapFrom | quote }}
   ARDA_DEV_MOCK_LLM: {{ .Values.config.devMockLlm | quote }}
+  MCP_ALLOW_LOCALHOST: {{ .Values.config.mcpAllowLocalhost | quote }}
   OTEL_EXPORTER_OTLP_ENDPOINT: {{ include "arda.otlpEndpoint" . | quote }}
   EMBEDDING_MODEL_NAME: {{ .Values.config.embeddingModelName | quote }}
   EMBEDDING_DIMENSION: {{ .Values.config.embeddingDimension | quote }}

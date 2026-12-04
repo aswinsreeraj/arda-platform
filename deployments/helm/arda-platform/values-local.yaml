@@ -16,6 +16,7 @@ secrets:
 config:
   appUrl: "http://localhost:5174"
   devMockLlm: "true"
+  mcpAllowLocalhost: "true"
 
 gateway:
   image:

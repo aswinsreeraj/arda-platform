@@ -73,6 +73,7 @@ config:
   retrievalTopK: "5"
   hnswEfSearch: "64"
   devMockLlm: "false"
+  mcpAllowLocalhost: "false"
 
 # Application Microservices (Stateless)
 gateway:

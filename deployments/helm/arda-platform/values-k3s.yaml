@@ -19,6 +19,7 @@ config:
   appUrl: "https://arda.aswinsreeraj.online"
   mailtrapFrom: "no-reply@arda.platform"
   devMockLlm: "false"
+  mcpAllowLocalhost: "false"
 
 # Core microservices scheduled on AWS worker (workload=core)
 gateway:
