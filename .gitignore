@@ -16,7 +16,11 @@ Thumbs.db
 .vscode/
 
 push-all.sh
+
+# Local milestone reports and strategy docs
 PHASE0_PHASE1_REPORT.md
+WEEK5_TESTING_STRATEGY.md
+WEEK5_COMPLETION_REPORT.md
 
 # Terraform state & secret variables
 **/.terraform/
