@@ -111,7 +111,7 @@ spec:
                   key: VAULT_TOKEN
           readinessProbe:
             httpGet:
-              path: /readyz
+              path: {{ .Values.probes.readinessPath | default "/readyz" | quote }}
               port: http
             initialDelaySeconds: 5
             periodSeconds: 5

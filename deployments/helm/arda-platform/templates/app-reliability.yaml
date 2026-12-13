@@ -122,7 +122,7 @@ spec:
             periodSeconds: 5
           readinessProbe:
             httpGet:
-              path: /readyz
+              path: {{ .Values.probes.readinessPath | default "/readyz" | quote }}
               port: metrics
             periodSeconds: 5
             timeoutSeconds: 5

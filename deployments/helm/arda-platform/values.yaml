@@ -74,6 +74,10 @@ config:
   hnswEfSearch: "64"
   devMockLlm: "false"
   mcpAllowLocalhost: "false"
+  outboxPollInterval: "1s"
+
+probes:
+  readinessPath: /readyz
 
 # Application Microservices (Stateless)
 gateway:

@@ -20,6 +20,14 @@ config:
   mailtrapFrom: "no-reply@arda.platform"
   devMockLlm: "false"
   mcpAllowLocalhost: "false"
+  # Disable 1s background DB outbox polling so arda-core Neon can auto-suspend when idle;
+  # synchronous outbox flush on CreateCase/ResolveCase remains active.
+  outboxPollInterval: "0"
+
+probes:
+  # Use /healthz instead of /readyz in Neon cloud environments so 5s K3s readiness probes
+  # do not issue continuous DB pings that keep Neon compute awake 24/7.
+  readinessPath: /healthz
 
 # Core microservices scheduled on AWS worker (workload=core)
 gateway:

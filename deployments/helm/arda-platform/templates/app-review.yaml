@@ -113,7 +113,7 @@ spec:
                   key: REDPANDA_PRODUCER_SECRET
           readinessProbe:
             httpGet:
-              path: /readyz
+              path: {{ .Values.probes.readinessPath | default "/readyz" | quote }}
               port: http
             initialDelaySeconds: 3
             periodSeconds: 5
